@@ -1,4 +1,4 @@
-const CACHE_NAME = 'income-ios-v3';
+const CACHE_NAME = 'income-ios-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -24,28 +24,39 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const reqUrl = new URL(event.request.url);
-  const isDoc = event.request.mode === 'navigate' || reqUrl.pathname.endsWith('.html') || reqUrl.pathname.endsWith('/');
+  if (reqUrl.origin !== self.location.origin) return;
+
+  const isDoc =
+    event.request.mode === 'navigate' ||
+    reqUrl.pathname.endsWith('.html') ||
+    reqUrl.pathname.endsWith('/');
 
   if (isDoc) {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' })
         .then((res) => {
-          if (res && res.status === 200) {
+          if (res && res.status === 200 && res.type === 'basic') {
             const clone = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', clone));
           }
           return res;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() => caches.match('./index.html', { ignoreSearch: true }))
     );
     return;
   }
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.match(event.request, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
       return fetch(event.request)
         .then((res) => {
@@ -55,7 +66,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match('./index.html'));
+        .catch(() => new Response('', { status: 503, statusText: 'Offline' }));
     })
   );
 });
