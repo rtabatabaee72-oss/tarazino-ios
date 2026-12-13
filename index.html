@@ -1252,12 +1252,18 @@
           <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;">
             <div>
               <h3 style="margin:0; font-size:18px; font-weight:900;">بودجه‌بندی ماهانه (<span class="current-month-name">آذر</span> <span class="current-year-num">۱۴۰۵</span>)</h3>
-              <p class="text-muted" style="margin:4px 0 0; font-size:12px;">کنترل هوشمند سقف هزینه دسته‌بندی‌ها با هشدار رنگی</p>
+              <p class="text-muted" style="margin:4px 0 0; font-size:12px;">مدیریت بودجه کل ماه و سقف هزینه دسته‌بندی‌ها با کسر خودکار هر هزینه</p>
             </div>
-            <button onclick="openBudgetModal()" class="btn btn-primary" style="font-size:12.5px;">
-              <span data-icon="sliders"></span><span>تنظیم بودجه جدید</span>
-            </button>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button onclick="openBudgetModal('__total__')" class="btn btn-soft" style="font-size:12px; border-color:rgba(99,102,241,0.32); color:#818cf8;">
+                <span data-icon="wallet"></span><span>بودجه کل ماه</span>
+              </button>
+              <button onclick="openBudgetModal()" class="btn btn-primary" style="font-size:12.5px;">
+                <span data-icon="sliders"></span><span>تنظیم بودجه جدید</span>
+              </button>
+            </div>
           </div>
+          <div id="total-budget-card"></div>
           <div id="budgets-grid" class="grid grid-3"></div>
         </section>
 
@@ -1555,8 +1561,8 @@
       </div>
       <form onsubmit="handleBudgetSubmit(event)" style="display:flex; flex-direction:column; gap:14px;">
         <div>
-          <label class="text-muted" style="display:block; font-size:12px; font-weight:700; margin-bottom:5px;">دسته‌بندی هزینه</label>
-          <select id="budget-category" required class="fintech-input"></select>
+          <label class="text-muted" style="display:block; font-size:12px; font-weight:700; margin-bottom:5px;">نوع / دسته‌بندی بودجه</label>
+          <select id="budget-category" required onchange="onBudgetCategoryChange()" class="fintech-input"></select>
         </div>
         <div>
           <label class="text-muted" style="display:block; font-size:12px; font-weight:700; margin-bottom:5px;">سقف مجاز ماهانه (تومان)</label>
@@ -1957,8 +1963,13 @@
         const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)';
 
         const { labels, datasets, showY = true, allowNegative = false, onSelect, tooltipBuilder } = state.cfg;
-        const pad = { top: showY ? 18 : 8, right: 12, bottom: 26, left: showY ? 56 : 8 };
-        const plotW = w - pad.left - pad.right;
+        const n = labels.length;
+        const padLeft = showY ? 56 : 8;
+        const padRight = 12;
+        const plotW = w - padLeft - padRight;
+        const slotW = plotW / Math.max(n, 1);
+        const staggerX = n > 15 && slotW < 16;
+        const pad = { top: showY ? 18 : 8, right: padRight, bottom: staggerX ? 34 : 26, left: padLeft };
         const plotH = h - pad.top - pad.bottom;
 
         let maxV = 0, minV = 0;
@@ -1999,8 +2010,6 @@
           }
         }
 
-        const n = labels.length;
-        const slotW = plotW / Math.max(n, 1);
         const dsCount = datasets.length;
         const maxBarW = dsCount > 1 ? 14 : 22;
         const groupW = Math.min(slotW * 0.72, dsCount * maxBarW + (dsCount - 1) * 3);
@@ -2033,17 +2042,15 @@
           });
         });
 
-        // برچسب‌های محور X
-        ctx.font = '600 10.5px Vazirmatn, sans-serif';
+        // برچسب‌های محور X (نمایش کامل تمام روزها؛ دو ردیفه و بدون هم‌پوشانی در صفحات کوچک)
+        ctx.font = staggerX ? '600 9.5px Vazirmatn, sans-serif' : '600 10.5px Vazirmatn, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        ctx.fillStyle = tickColor;
-        const skip = n > 20 && w < 460 ? 2 : 1;
         labels.forEach((lbl, i) => {
-          if (skip > 1 && i === n - 2 && (n - 1) % skip !== 0) return;
-          if (i % skip !== 0 && i !== n - 1) return;
           const x = pad.left + i * slotW + slotW / 2;
-          ctx.fillText(lbl, x, h - 19);
+          const y = staggerX ? (i % 2 === 0 ? h - 29 : h - 15) : h - 19;
+          ctx.fillStyle = i === state.hoverIdx ? (isDark ? '#f8fafc' : '#0f172a') : tickColor;
+          ctx.fillText(lbl, x, y);
         });
 
         // تولتیپ تعاملی
@@ -2418,7 +2425,7 @@
       backup: 'پشتیبان‌گیری و نسخه iOS'
     };
 
-    let appState = { accounts: [], transactions: [], budgets: {}, goals: [] };
+    let appState = { accounts: [], transactions: [], budgets: {}, totalBudget: 0, goals: [] };
     let TODAY_J = getTodayJalali();
     let currentRefYear = TODAY_J.jy;
     let currentRefMonth = TODAY_J.jm;
@@ -2584,6 +2591,7 @@
         ],
         transactions: [],
         budgets: {},
+        totalBudget: 0,
         goals: []
       };
     }
@@ -2607,6 +2615,7 @@
                 return { ...t, date: makeJDate(p.jy, p.jm, p.jd) };
               }),
               budgets: parsed.budgets || {},
+              totalBudget: Number(parsed.totalBudget) || 0,
               goals: Array.isArray(parsed.goals) ? parsed.goals : []
             };
             return;
@@ -3085,13 +3094,41 @@
 
     function renderDashboardBudgetPreview() {
       const container = document.getElementById('dashboard-budget-preview');
-      const keys = Object.keys(appState.budgets).slice(0, 4);
-      if (!keys.length) {
-        container.innerHTML = renderEmptyState('بودجه‌ای تنظیم نشده', 'از بخش بودجه‌بندی سقف ماهانه را تعیین کنید.');
+      const totalLimit = Number(appState.totalBudget) || 0;
+      const keys = Object.keys(appState.budgets).slice(0, totalLimit > 0 ? 3 : 4);
+      if (!totalLimit && !keys.length) {
+        container.innerHTML = renderEmptyState('بودجه‌ای تنظیم نشده', 'از بخش بودجه‌بندی، بودجه کل ماه یا سقف دسته‌ها را تعیین کنید.');
         return;
       }
       const spentMap = getMonthSpentByCategory(currentRefYear, currentRefMonth);
-      container.innerHTML = keys.map(catId => {
+      let html = '';
+
+      if (totalLimit > 0) {
+        const totalSpent = Object.values(spentMap).reduce((s, v) => s + (Number(v) || 0), 0);
+        const pct = (totalSpent / totalLimit) * 100;
+        const remaining = totalLimit - totalSpent;
+        const color = pct >= 100 ? '#f43f5e' : pct >= 80 ? '#f59e0b' : '#6366f1';
+        html += `
+          <div style="display:flex; flex-direction:column; gap:7px; padding:12px 13px; border-radius:16px; background:rgba(99,102,241,0.08); border:1px solid rgba(99,102,241,0.26);">
+            <div style="display:flex; align-items:center; justify-content:space-between; font-size:12.5px;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span style="width:28px; height:28px; border-radius:10px; background:rgba(99,102,241,0.18); color:#818cf8; display:flex; align-items:center; justify-content:center;">${iconSvg('wallet', 14)}</span>
+                <span style="font-weight:900;">بودجه کل ماه</span>
+              </div>
+              <span class="tabular-nums" style="font-weight:900; color:${color};">${formatPercent(pct)}</span>
+            </div>
+            <div class="progress-track" style="height:9px;">
+              <div class="progress-fill" style="width:${Math.min(100, pct)}%; background:${color};"></div>
+            </div>
+            <div class="tabular-nums text-muted" style="display:flex; justify-content:space-between; font-size:11px;">
+              <span>مصرف کل: ${formatMoney(totalSpent)}</span>
+              <span style="font-weight:700; color:${remaining < 0 ? '#f43f5e' : 'var(--text-sub)'};">${remaining >= 0 ? `مانده: ${formatMoney(remaining)}` : `اضافه مصرف: ${formatMoney(Math.abs(remaining))}`}</span>
+            </div>
+          </div>
+        `;
+      }
+
+      html += keys.map(catId => {
         const cat = CATEGORIES[catId] || CATEGORIES.other_exp;
         const limit = Number(appState.budgets[catId]) || 1;
         const spent = spentMap[catId] || 0;
@@ -3116,6 +3153,7 @@
           </div>
         `;
       }).join('');
+      container.innerHTML = html;
     }
 
     /* ============================================================================
@@ -3674,12 +3712,87 @@
     }
 
     function renderBudgetsView() {
+      const totalCard = document.getElementById('total-budget-card');
       const grid = document.getElementById('budgets-grid');
       const spentMap = getMonthSpentByCategory(currentRefYear, currentRefMonth);
+      const totalMonthSpent = Object.values(spentMap).reduce((s, v) => s + (Number(v) || 0), 0);
       const entries = Object.entries(appState.budgets);
+      const subBudgetSum = entries.reduce((s, [, lim]) => s + (Number(lim) || 0), 0);
+      const totalLimit = Number(appState.totalBudget) || 0;
+
+      if (totalCard) {
+        if (totalLimit > 0) {
+          const pct = (totalMonthSpent / totalLimit) * 100;
+          const remaining = totalLimit - totalMonthSpent;
+          const color = pct >= 100 ? '#f43f5e' : pct >= 80 ? '#f59e0b' : '#10b981';
+          const label = pct >= 100 ? 'تجاوز از بودجه کل' : pct >= 80 ? 'نزدیک به سقف کل' : 'در محدوده امن';
+
+          const bd = getMonthlyDailyBreakdown(currentRefYear, currentRefMonth);
+          const daysLeft = bd.isCurrentMonth ? Math.max(1, bd.daysInMonth - bd.elapsedDays + 1) : 0;
+          const dailyAllowance = (bd.isCurrentMonth && remaining > 0) ? Math.floor(remaining / daysLeft) : 0;
+
+          totalCard.innerHTML = `
+            <div class="glass-card" style="padding:20px; border-color:rgba(99,102,241,0.34); background:linear-gradient(135deg, rgba(79,70,229,0.12), rgba(16,185,129,0.06)); display:flex; flex-direction:column; gap:15px;">
+              <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
+                <div style="display:flex; align-items:center; gap:12px;">
+                  <div style="width:46px; height:46px; border-radius:15px; background:linear-gradient(135deg,#4f46e5,#7c3aed); color:#fff; display:flex; align-items:center; justify-content:center; flex-shrink:0; box-shadow:0 8px 20px -6px rgba(99,102,241,0.55);">${iconSvg('wallet', 22)}</div>
+                  <div>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <span style="font-size:16px; font-weight:900;">بودجه کل ماه</span>
+                      <span class="badge" style="background:${color}22; color:${color}; font-size:10.5px;">${label}</span>
+                    </div>
+                    <div class="text-muted" style="font-size:11.5px; margin-top:3px;">تمام هزینه‌های ثبت‌شده در ${JALALI_MONTHS[currentRefMonth]} (از هر دسته‌ای) به‌طور خودکار از این سقف کسر می‌شوند</div>
+                  </div>
+                </div>
+                <div style="display:flex; gap:5px; flex-shrink:0;">
+                  <button onclick="openBudgetModal('__total__')" title="ویرایش بودجه کل" class="icon-btn" style="width:32px; height:32px; border-radius:10px;">${iconSvg('pencil', 14)}</button>
+                  <button onclick="deleteTotalBudget()" title="حذف بودجه کل" class="icon-btn text-rose" style="width:32px; height:32px; border-radius:10px;">${iconSvg('trash-2', 14)}</button>
+                </div>
+              </div>
+
+              <div style="display:flex; flex-direction:column; gap:9px;">
+                <div class="tabular-nums" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:8px;">
+                  <div>
+                    <span style="font-size:22px; font-weight:900;">${formatMoney(totalMonthSpent)}</span>
+                    <span class="text-muted" style="font-size:12px;"> تومان خرج‌شده</span>
+                  </div>
+                  <div class="text-sub" style="font-size:13px; font-weight:800;">سقف کل: ${formatMoney(totalLimit, true)}</div>
+                </div>
+                <div class="progress-track" style="height:11px;">
+                  <div class="progress-fill" style="width:${Math.min(100, pct)}%; background:${color};"></div>
+                </div>
+                <div class="tabular-nums" style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; font-size:12px;">
+                  <span style="font-weight:800; color:${remaining < 0 ? '#f43f5e' : '#10b981'};">
+                    ${remaining >= 0 ? `باقیمانده از بودجه کل: ${formatMoney(remaining, true)}` : `اضافه مصرف کل: ${formatMoney(Math.abs(remaining), true)}`}
+                  </span>
+                  <span style="font-weight:900; color:${color};">${formatPercent(pct)}</span>
+                </div>
+              </div>
+
+              <div class="tabular-nums" style="display:flex; flex-wrap:wrap; gap:10px; padding-top:10px; border-top:1px solid var(--card-border); font-size:11.5px;">
+                ${dailyAllowance > 0 ? `<span class="badge" style="background:rgba(16,185,129,0.14); color:#10b981; padding:5px 10px;">سهمیه مجاز روزانه (${toPersianNum(daysLeft)} روز مانده): ${formatMoney(dailyAllowance, true)}</span>` : ''}
+                ${subBudgetSum > 0 ? `<span class="badge" style="background:var(--surface-soft); border:1px solid var(--card-border); color:var(--text-sub); padding:5px 10px;">مجموع بودجه دسته‌ها: ${formatMoney(subBudgetSum, true)}${subBudgetSum > totalLimit ? ' (بیشتر از سقف کل!)' : ''}</span>` : ''}
+              </div>
+            </div>
+          `;
+        } else {
+          totalCard.innerHTML = `
+            <div class="glass-card" style="padding:16px 18px; border-style:dashed; border-color:rgba(99,102,241,0.34); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;">
+              <div style="display:flex; align-items:center; gap:12px; min-width:0; flex:1;">
+                <div style="width:42px; height:42px; border-radius:14px; background:rgba(99,102,241,0.14); color:#818cf8; display:flex; align-items:center; justify-content:center; flex-shrink:0;">${iconSvg('wallet', 20)}</div>
+                <div>
+                  <div style="font-size:14px; font-weight:800;">سقف بودجه کل ماه تنظیم نشده است</div>
+                  <div class="text-muted" style="font-size:11.5px; margin-top:2px;">یک بودجه کلی برای کل هزینه‌های ماه تعریف کنید تا هر خرجی در هر دسته‌بندی از آن کسر شود.${subBudgetSum > 0 ? ` (جمع بودجه دسته‌ها: ${formatMoney(subBudgetSum, true)})` : ''}</div>
+                </div>
+              </div>
+              <button onclick="openBudgetModal('__total__')" class="btn btn-primary" style="font-size:12px; padding:9px 14px;">تنظیم بودجه کل ماه</button>
+            </div>
+          `;
+        }
+      }
 
       if (!entries.length) {
-        grid.innerHTML = `<div class="glass-card" style="grid-column:1/-1;">${renderEmptyState('بودجه‌ای تعریف نشده', 'سقف بودجه ماهانه دسته‌ها را مشخص کنید.')}</div>`;
+        grid.innerHTML = `<div class="glass-card" style="grid-column:1/-1;">${renderEmptyState(totalLimit > 0 ? 'بودجه جزئی دسته‌بندی تعریف نشده' : 'بودجه‌ای تعریف نشده', 'می‌توانید برای هر دسته‌بندی (مثل خوراک، حمل‌ونقل و...) هم سقف جداگانه تعیین کنید.')}</div>`;
         return;
       }
 
@@ -3777,7 +3890,7 @@
     function renderBackupView() {
       document.getElementById('stat-total-tx').textContent = toPersianNum(appState.transactions.length);
       document.getElementById('stat-total-acc').textContent = toPersianNum(appState.accounts.length);
-      document.getElementById('stat-total-budgets').textContent = toPersianNum(Object.keys(appState.budgets).length);
+      document.getElementById('stat-total-budgets').textContent = toPersianNum(Object.keys(appState.budgets).length + (Number(appState.totalBudget) > 0 ? 1 : 0));
       document.getElementById('stat-total-goals').textContent = toPersianNum(appState.goals.length);
       const statusEl = document.getElementById('backup-last-status');
       if (statusEl) {
@@ -4067,15 +4180,37 @@
       const sel = document.getElementById('budget-category');
       const limitInput = document.getElementById('budget-limit');
       const expCats = Object.values(CATEGORIES).filter(c => c.type === 'expense');
-      sel.innerHTML = expCats.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
-      if (editCatId && appState.budgets[editCatId] !== undefined) {
+      sel.innerHTML = `<option value="__total__">بودجه کل ماه (کسر خودکار تمام هزینه‌ها)</option>` +
+        expCats.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+      if (editCatId === '__total__') {
+        sel.value = '__total__';
+        limitInput.value = Number(appState.totalBudget) > 0 ? Number(appState.totalBudget).toLocaleString('en-US') : '';
+      } else if (editCatId && appState.budgets[editCatId] !== undefined) {
         sel.value = editCatId;
         limitInput.value = Number(appState.budgets[editCatId]).toLocaleString('en-US');
+      } else {
+        sel.value = expCats[0]?.id || '__total__';
+        onBudgetCategoryChange();
+        openModal('budget-modal');
+        return;
+      }
+      updateAmountWordsHint(limitInput);
+      openModal('budget-modal');
+    }
+
+    function onBudgetCategoryChange() {
+      const sel = document.getElementById('budget-category');
+      const limitInput = document.getElementById('budget-limit');
+      if (!sel || !limitInput) return;
+      const val = sel.value;
+      if (val === '__total__') {
+        limitInput.value = Number(appState.totalBudget) > 0 ? Number(appState.totalBudget).toLocaleString('en-US') : '';
+      } else if (appState.budgets[val] !== undefined) {
+        limitInput.value = Number(appState.budgets[val]).toLocaleString('en-US');
       } else {
         limitInput.value = '';
       }
       updateAmountWordsHint(limitInput);
-      openModal('budget-modal');
     }
 
     function handleBudgetSubmit(e) {
@@ -4083,15 +4218,27 @@
       const catId = document.getElementById('budget-category').value;
       const limit = parseAmount(document.getElementById('budget-limit').value);
       if (limit <= 0) { showToast('سقف بودجه معتبر وارد کنید.', 'error'); return; }
-      appState.budgets[catId] = limit;
+      if (catId === '__total__') {
+        appState.totalBudget = limit;
+        showToast('بودجه کل ماه ذخیره شد.');
+      } else {
+        appState.budgets[catId] = limit;
+        showToast('سقف بودجه ذخیره شد.');
+      }
       saveState(); closeModal('budget-modal'); renderAll();
-      showToast('سقف بودجه ذخیره شد.');
     }
 
     function deleteBudget(catId) {
       showConfirmModal('حذف بودجه', 'آیا این ردیف بودجه حذف شود؟', () => {
         delete appState.budgets[catId];
         saveState(); renderAll(); showToast('بودجه حذف شد.', 'info');
+      }, 'حذف');
+    }
+
+    function deleteTotalBudget() {
+      showConfirmModal('حذف بودجه کل ماه', 'آیا سقف بودجه کل ماه حذف شود؟ (بودجه دسته‌بندی‌ها حفظ می‌شوند)', () => {
+        appState.totalBudget = 0;
+        saveState(); renderAll(); showToast('بودجه کل ماه حذف شد.', 'info');
       }, 'حذف');
     }
 
@@ -4229,7 +4376,7 @@
           }
           const accCount = parsed.accounts.length;
           const txCount = parsed.transactions.length;
-          const budgetCount = parsed.budgets && typeof parsed.budgets === 'object' ? Object.keys(parsed.budgets).length : 0;
+          const budgetCount = (parsed.budgets && typeof parsed.budgets === 'object' ? Object.keys(parsed.budgets).length : 0) + (Number(parsed.totalBudget) > 0 ? 1 : 0);
           const goalCount = Array.isArray(parsed.goals) ? parsed.goals.length : 0;
           const summary = `فایل پشتیبان شامل ${toPersianNum(accCount)} حساب، ${toPersianNum(txCount)} تراکنش، ${toPersianNum(budgetCount)} بودجه و ${toPersianNum(goalCount)} هدف پس‌انداز است. آیا جایگزین اطلاعات فعلی شود؟`;
           showConfirmModal('تایید بازیابی پشتیبان', summary, () => {
@@ -4240,6 +4387,7 @@
                 return { ...t, date: makeJDate(p.jy, p.jm, p.jd), createdAt: Number(t.createdAt) || (Date.now() - idx) };
               }),
               budgets: (parsed.budgets && typeof parsed.budgets === 'object') ? parsed.budgets : {},
+              totalBudget: Number(parsed.totalBudget) || 0,
               goals: Array.isArray(parsed.goals) ? parsed.goals : []
             };
             saveState(); renderAll();

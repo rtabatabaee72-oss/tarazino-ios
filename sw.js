@@ -1,4 +1,4 @@
-const CACHE_NAME = 'income-ios-v5';
+const CACHE_NAME = 'income-ios-v6';
 const ASSETS = [
   './',
   './index.html',
